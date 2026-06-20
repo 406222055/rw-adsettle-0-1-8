@@ -108,6 +108,10 @@
         <div><dt>报价数量</dt><dd class="quoted-qty"></dd></div>
         <div><dt>执行数量</dt><dd class="executed-qty"></dd></div>
       </dl>
+      <div class="quote-actions">
+        <button type="button" class="revise-btn">修订报价</button>
+        <span class="lock-hint"></span>
+      </div>
       <form class="execution-form">
         <label>
           执行数量
@@ -126,6 +130,37 @@
       <p class="note"></p>
     </article>
   </template>
+
+  <div id="reviseModal" class="modal hidden">
+    <div class="modal-backdrop" data-close="modal"></div>
+    <div class="modal-content">
+      <div class="modal-head">
+        <h2>修订报价</h2>
+        <button type="button" class="icon-button modal-close" data-close="modal">×</button>
+      </div>
+      <form id="reviseForm" class="revise-form">
+        <p class="revise-caption">仅「已报价」状态可修改单价和报价数量，修改后将自动重新计算报价金额。</p>
+        <div class="grid-two">
+          <label>
+            执行单价
+            <input name="unitPrice" type="number" min="0.01" step="0.01" required>
+          </label>
+          <label>
+            报价数量
+            <input name="quotedQuantity" type="number" min="1" step="1" required>
+          </label>
+        </div>
+        <div class="quote-total">
+          <span>报价金额</span>
+          <strong id="revisePreview">¥0.00</strong>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="modal-cancel" data-close="modal">取消</button>
+          <button type="submit" class="primary">保存修订</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <script src="app.js"></script>
 </body>

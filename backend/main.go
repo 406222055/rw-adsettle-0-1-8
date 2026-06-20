@@ -59,6 +59,11 @@ type ExecutionRequest struct {
 	ExecutionNote    string `json:"executionNote"`
 }
 
+type QuoteReviseRequest struct {
+	UnitPrice      float64 `json:"unitPrice"`
+	QuotedQuantity int64   `json:"quotedQuantity"`
+}
+
 type ErrorResponse struct {
 	Error string `json:"error"`
 }
@@ -156,6 +161,24 @@ func seedCampaigns() []Campaign {
 			UpdatedAt:        now,
 			SettledAt:        ptrTime(now),
 		},
+		{
+			ID:               3,
+			ClientName:       "星河零售",
+			CampaignName:     "夏季新品推广",
+			Channel:          "短视频广告",
+			StartDate:        "2026-06-20",
+			EndDate:          "2026-07-15",
+			UnitPrice:        3.6,
+			QuotedQuantity:   18000,
+			QuoteAmount:      64800,
+			ExecutedQuantity: 0,
+			ExecutionNote:    "",
+			SettlementAmount: 0,
+			SettlementStatus: "none",
+			Status:           "quoted",
+			CreatedAt:        now.Add(-30 * time.Minute),
+			UpdatedAt:        now.Add(-30 * time.Minute),
+		},
 	}
 }
 
@@ -230,6 +253,8 @@ func (s *Store) handleCampaignByID(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch {
+	case r.Method == http.MethodPut && action == "revise":
+		s.reviseQuote(w, r, id)
 	case r.Method == http.MethodPut && action == "execution":
 		s.updateExecution(w, r, id)
 	case r.Method == http.MethodPost && action == "settlement":
@@ -239,6 +264,58 @@ func (s *Store) handleCampaignByID(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "资源不存在"})
 	}
+}
+
+func (s *Store) reviseQuote(w http.ResponseWriter, r *http.Request, id int64) {
+	var req QuoteReviseRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "请求体不是有效的 JSON"})
+		return
+	}
+	if req.UnitPrice <= 0 {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "执行单价必须大于 0"})
+		return
+	}
+	if req.QuotedQuantity <= 0 {
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: "报价数量必须大于 0"})
+		return
+	}
+
+	s.mu.Lock()
+	item, ok := s.findLocked(id)
+	if !ok {
+		s.mu.Unlock()
+		writeJSON(w, http.StatusNotFound, ErrorResponse{Error: "投放活动不存在"})
+		return
+	}
+	if item.Status != "quoted" {
+		s.mu.Unlock()
+		var reason string
+		switch item.Status {
+		case "executing":
+			reason = "当前活动处于执行中，报价数据已锁定，不可修订"
+		case "settlement_pending":
+			reason = "当前活动待确认结算，报价数据已锁定，不可修订"
+		case "settled":
+			reason = "当前活动已结算，报价数据已锁定，不可修订"
+		default:
+			reason = "当前活动状态不允许修订报价"
+		}
+		writeJSON(w, http.StatusBadRequest, ErrorResponse{Error: reason})
+		return
+	}
+	item.UnitPrice = roundMoney(req.UnitPrice)
+	item.QuotedQuantity = req.QuotedQuantity
+	item.QuoteAmount = roundMoney(req.UnitPrice * float64(req.QuotedQuantity))
+	item.UpdatedAt = time.Now().UTC()
+	updated := *item
+	err := s.saveLocked()
+	s.mu.Unlock()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, ErrorResponse{Error: "报价修订保存失败"})
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
 }
 
 func (s *Store) updateExecution(w http.ResponseWriter, r *http.Request, id int64) {
