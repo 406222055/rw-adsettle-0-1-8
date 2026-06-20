@@ -24,6 +24,7 @@ const lockHints = {
 };
 
 let currentReviseId = null;
+let currentReviseSnapshot = null;
 
 function readQuoteForm() {
   const data = new FormData(form);
@@ -70,17 +71,21 @@ async function request(path, options = {}) {
   return data;
 }
 
-function showMessage(text, isError = false) {
-  message.textContent = text;
+function showMessage(text, isError = false, asHTML = false) {
+  if (asHTML) {
+    message.innerHTML = text;
+  } else {
+    message.textContent = text;
+  }
   message.classList.toggle("error", isError);
 }
 
-async function loadCampaigns() {
+async function loadCampaigns(highlightId = null) {
   const data = await request("/api/campaigns");
-  renderCampaigns(data.campaigns || []);
+  renderCampaigns(data.campaigns || [], highlightId);
 }
 
-function renderCampaigns(campaigns) {
+function renderCampaigns(campaigns, highlightId = null) {
   list.textContent = "";
   const counts = { quoted: 0, executing: 0, settlement_pending: 0, settled: 0 };
   campaigns.forEach((item) => {
@@ -91,10 +96,27 @@ function renderCampaigns(campaigns) {
   document.querySelector("#executingCount").textContent = counts.executing;
   document.querySelector("#pendingCount").textContent = counts.settlement_pending;
   document.querySelector("#settledCount").textContent = counts.settled;
+
+  if (highlightId) {
+    const card = list.querySelector(`.campaign-card[data-id="${highlightId}"]`);
+    if (card) {
+      card.classList.add("updated-flash");
+      card.querySelectorAll(".metric-value").forEach((el) => {
+        el.classList.add("flash-value");
+      });
+      setTimeout(() => {
+        card.classList.remove("updated-flash");
+        card.querySelectorAll(".metric-value").forEach((el) => {
+          el.classList.remove("flash-value");
+        });
+      }, 1700);
+    }
+  }
 }
 
 function renderCampaign(item) {
   const node = template.content.firstElementChild.cloneNode(true);
+  node.dataset.id = item.id;
   node.querySelector("h3").textContent = item.campaignName;
   node.querySelector(".meta").textContent = `${item.clientName} · ${item.channel} · ${item.startDate} 至 ${item.endDate}`;
 
@@ -103,10 +125,17 @@ function renderCampaign(item) {
   if (item.status === "settlement_pending") pill.classList.add("pending");
   if (item.status === "settled") pill.classList.add("settled");
 
+  const quoteAmountEl = node.querySelector(".quote-amount");
+  const unitPriceEl = node.querySelector(".unit-price");
+  const quotedQtyEl = node.querySelector(".quoted-qty");
+  quoteAmountEl.textContent = money.format(item.quoteAmount || 0);
+  quoteAmountEl.classList.add("metric-value");
+  unitPriceEl.textContent = money.format(item.unitPrice || 0);
+  unitPriceEl.classList.add("metric-value");
+  quotedQtyEl.textContent = number.format(item.quotedQuantity || 0);
+  quotedQtyEl.classList.add("metric-value");
+
   node.querySelector(".settlement-amount").textContent = money.format(item.settlementAmount || 0);
-  node.querySelector(".quote-amount").textContent = money.format(item.quoteAmount || 0);
-  node.querySelector(".unit-price").textContent = money.format(item.unitPrice || 0);
-  node.querySelector(".quoted-qty").textContent = number.format(item.quotedQuantity || 0);
   node.querySelector(".executed-qty").textContent = number.format(item.executedQuantity || 0);
   node.querySelector(".note").textContent = item.executionNote || "尚未登记执行说明。";
 
@@ -176,6 +205,13 @@ function renderCampaign(item) {
 
 function openReviseModal(item) {
   currentReviseId = item.id;
+  currentReviseSnapshot = {
+    clientName: item.clientName,
+    campaignName: item.campaignName,
+    unitPrice: item.unitPrice,
+    quotedQuantity: item.quotedQuantity,
+    quoteAmount: item.quoteAmount
+  };
   reviseForm.elements.unitPrice.value = item.unitPrice;
   reviseForm.elements.quotedQuantity.value = item.quotedQuantity;
   updateRevisePreview();
@@ -184,6 +220,7 @@ function openReviseModal(item) {
 
 function closeReviseModal() {
   currentReviseId = null;
+  currentReviseSnapshot = null;
   reviseModal.classList.add("hidden");
 }
 
@@ -204,14 +241,35 @@ reviseForm.addEventListener("input", updateRevisePreview);
 reviseForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!currentReviseId) return;
+  const before = currentReviseSnapshot;
   try {
-    await request(`/api/campaigns/${currentReviseId}/revise`, {
+    const updated = await request(`/api/campaigns/${currentReviseId}/revise`, {
       method: "PUT",
       body: JSON.stringify(readReviseForm())
     });
-    showMessage("报价修订已保存。");
+    const priceChanged = before && before.unitPrice !== updated.unitPrice;
+    const qtyChanged = before && before.quotedQuantity !== updated.quotedQuantity;
+    const amountChanged = before && before.quoteAmount !== updated.quoteAmount;
+    const title = before
+      ? `报价修订已保存 · ${before.clientName} · ${before.campaignName}`
+      : "报价修订已保存";
+
+    let rows = "";
+    if (priceChanged) {
+      rows += `<span class="change-row">单价：<strong>${money.format(before.unitPrice)}</strong><span class="arrow">→</span><strong>${money.format(updated.unitPrice)}</strong></span>`;
+    }
+    if (qtyChanged) {
+      rows += `<span class="change-row">数量：<strong>${number.format(before.quotedQuantity)}</strong><span class="arrow">→</span><strong>${number.format(updated.quotedQuantity)}</strong></span>`;
+    }
+    if (amountChanged) {
+      rows += `<span class="change-row">报价金额：<strong>${money.format(before.quoteAmount || 0)}</strong><span class="arrow">→</span><strong>${money.format(updated.quoteAmount || 0)}</strong></span>`;
+    }
+    const summary = `<div class="revise-summary"><strong>${title}</strong><br>${rows || "未检测到数值变更。"}</div>`;
+    showMessage(summary, false, true);
+
+    const highlightId = currentReviseId;
     closeReviseModal();
-    await loadCampaigns();
+    await loadCampaigns(highlightId);
   } catch (error) {
     showMessage(error.message, true);
   }
